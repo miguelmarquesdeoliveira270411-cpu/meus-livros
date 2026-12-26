@@ -1,7 +1,7 @@
 name: Gerar APK
 on: [push, workflow_dispatch]
 permissions:
-  contents: read
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -20,3 +20,9 @@ jobs:
       - run: gradle :app:assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with: { name: MeusLivros-APK, path: app/build/outputs/apk/release/app-release.apk }
+      # publica o .apk em Releases, para baixar direto no celular
+      - run: |
+          cp app/build/outputs/apk/release/app-release.apk MeusLivros.apk
+          gh release create "v1.0.${{ github.run_number }}" MeusLivros.apk --target "$GITHUB_SHA" --title "Meus Livros 1.0.${{ github.run_number }}" --notes "APK para instalar no Android."
+        env:
+          GH_TOKEN: ${{ github.token }}
