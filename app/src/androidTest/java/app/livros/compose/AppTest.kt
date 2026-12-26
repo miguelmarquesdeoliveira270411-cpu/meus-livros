@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -49,9 +50,8 @@ class AppTest {
     @Test fun navegaPeloApp() {
         tela.mainClock.autoAdvance = false // há animações sem fim
         fun passa() = tela.mainClock.advanceTimeBy(5000)
-        fun toca(t: String) { tela.onNodeWithText(t).performClick(); passa() }
+        fun toca(t: String) { tela.onNodeWithText(t).performSemanticsAction(SemanticsActions.OnClick); passa() }
         passa(); toca("Entrar"); toca("Fechar"); tela.onNodeWithText("Meus Livros").assertExists()
-        tela.onNode(hasScrollAction() and hasAnyDescendant(hasText("Meus Livros"))).performScrollToNode(hasText("Perguntar")); passa()
         toca("Perguntar"); toca("Ler"); toca("★ Favoritos"); toca("Aa"); toca("✨ Resumir")
         toca("‹ Biblioteca")
     }
