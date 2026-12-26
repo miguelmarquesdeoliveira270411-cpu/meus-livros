@@ -21,21 +21,26 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
 
-data class Livro(val id: String, val nome: String, val paginas: List<String>)
+data class Livro(val id: String, val nome: String, val paginas: List<String>, val foto: Boolean = false)
+
+fun arquivoFoto(c: Context, l: Livro) = File(pasta(c), l.id + ".img")
 
 private fun pasta(c: Context) = File(c.filesDir, "livros").apply { mkdirs() }
 
-fun salvar(c: Context, l: Livro) = File(pasta(c), l.id + ".json").writeText(
-    JSONObject().put("nome", l.nome).put("paginas", JSONArray(l.paginas)).toString()
-)
+fun salvar(c: Context, l: Livro) {
+    val f = File(pasta(c), l.id + ".json")
+    val antes = f.lastModified()
+    f.writeText(JSONObject().put("foto", l.foto).put("nome", l.nome).put("paginas", JSONArray(l.paginas)).toString())
+    if (antes > 0) f.setLastModified(antes)
+}
 
-fun apagar(c: Context, l: Livro) { File(pasta(c), l.id + ".json").delete() }
+fun apagar(c: Context, l: Livro) { File(pasta(c), l.id + ".json").delete(); arquivoFoto(c, l).delete() }
 
-fun carregar(c: Context): List<Livro> = pasta(c).listFiles().orEmpty().sortedBy { it.lastModified() }.mapNotNull { f ->
+fun carregar(c: Context): List<Livro> = pasta(c).listFiles().orEmpty().filter { it.extension == "json" }.sortedBy { it.lastModified() }.mapNotNull { f ->
     runCatching {
         val j = JSONObject(f.readText())
         val p = j.getJSONArray("paginas")
-        Livro(f.nameWithoutExtension, j.getString("nome"), List(p.length()) { p.getString(it) })
+        Livro(f.nameWithoutExtension, j.getString("nome"), List(p.length()) { p.getString(it) }, j.optBoolean("foto"))
     }.getOrNull()
 }
 
@@ -54,6 +59,8 @@ suspend fun importar(c: Context, uri: Uri, progresso: (String) -> Unit): Livro {
         if (it.moveToFirst()) nome = it.getString(0)
     }
     val paginas = mutableListOf<String>()
+    var foto = false
+    val id = UUID.randomUUID().toString()
     if (c.contentResolver.getType(uri) == "application/pdf" || nome.endsWith(".pdf", true)) {
         val tmp = File.createTempFile("imp", ".pdf", c.cacheDir)
         try {
@@ -82,11 +89,13 @@ suspend fun importar(c: Context, uri: Uri, progresso: (String) -> Unit): Livro {
     } else {
         progresso("Lendo o texto de $nome…")
         paginas += ocr(InputImage.fromFilePath(c, uri)).replace(Regex("\\s+"), " ")
+        foto = true
+        c.contentResolver.openInputStream(uri)!!.use { e -> File(pasta(c), "$id.img").outputStream().use { e.copyTo(it) } }
     }
-    return Livro(UUID.randomUUID().toString(), nome.substringBeforeLast('.'), paginas)
+    return Livro(id, nome.substringBeforeLast('.'), paginas, foto)
 }
 
-private fun normal(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
+fun normal(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
 
 data class Trecho(val livro: String, val pagina: Int, val texto: String, val pontos: Int)
 
