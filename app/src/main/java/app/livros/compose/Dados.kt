@@ -54,7 +54,7 @@ private suspend fun ocr(img: InputImage): String = suspendCoroutine { k ->
 
 /** Lê PDF (com OCR nas páginas escaneadas) ou foto. */
 suspend fun importar(c: Context, uri: Uri, progresso: (String) -> Unit): Livro {
-    var nome = "Arquivo"
+    var nome = uri.lastPathSegment?.substringAfterLast('/') ?: "Arquivo"
     c.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
         if (it.moveToFirst()) nome = it.getString(0)
     }
@@ -97,12 +97,12 @@ suspend fun importar(c: Context, uri: Uri, progresso: (String) -> Unit): Livro {
 
 fun normal(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
 
-data class Trecho(val livro: String, val pagina: Int, val texto: String, val pontos: Int)
+data class Trecho(val id: String, val livro: String, val pagina: Int, val texto: String, val pontos: Int)
 
 fun buscar(pergunta: String, livros: List<Livro>): List<Trecho> {
     val termos = normal(pergunta).split(Regex("[^a-z0-9]+")).filter { it.length > 2 }
     return livros.flatMap { l ->
-        l.paginas.mapIndexed { i, p -> val n = normal(p); Trecho(l.nome, i + 1, p, termos.count { it in n }) }
+        l.paginas.mapIndexed { i, p -> val n = normal(p); Trecho(l.id, l.nome, i + 1, p, termos.count { it in n }) }
     }.filter { it.pontos > 0 }.sortedByDescending { it.pontos }
 }
 

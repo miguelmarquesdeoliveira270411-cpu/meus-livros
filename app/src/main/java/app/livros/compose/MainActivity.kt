@@ -1,6 +1,10 @@
 package app.livros.compose
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.os.Build
+import androidx.activity.SystemBarStyle
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import android.graphics.BitmapFactory
@@ -54,7 +58,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(estado: Bundle?) {
         super.onCreate(estado)
-        enableEdgeToEdge()
+        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         PDFBoxResourceLoader.init(applicationContext)
         voz = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) voz?.language = Locale("pt", "BR") }
         setContent {
@@ -97,7 +101,7 @@ private fun App(falar: (String) -> Unit, parar: () -> Unit) {
             val falhas = mutableListOf<String>()
             for (u in uris) runCatching {
                 withContext(Dispatchers.IO) { importar(ctx, u) { status = it }.also { salvar(ctx, it) } }
-            }.onSuccess { livros.add(it) }.onFailure { falhas += it.message ?: "erro" }
+            }.onSuccess { livros.add(it); if (it.paginas.all(String::isBlank)) falhas += "sem texto em ${it.nome}" }.onFailure { falhas += it.message ?: "erro" }
             status = if (falhas.isEmpty()) null else "Não consegui ler: ${falhas.joinToString()}"
             ocupado = false
         }
@@ -105,7 +109,9 @@ private fun App(falar: (String) -> Unit, parar: () -> Unit) {
 
     if (abertura) { Abertura { abertura = false; comemorar() }; return }
     val visiveis = livros.filter { filtro == "Todos" || it.foto == (filtro == "Foto") }
-    val achados = remember(busca, visiveis) { if (busca.isBlank()) emptyList() else buscar(busca, visiveis).take(20) }
+    val achados by produceState(emptyList<Trecho>(), busca, visiveis) {
+        value = if (busca.isBlank()) emptyList() else withContext(Dispatchers.Default) { buscar(busca, visiveis).take(20) }
+    }
     fun fechar() { parar(); aberto = null; todos = false }
 
     BackHandler(aberto != null || todos) { fechar() }
@@ -147,7 +153,7 @@ private fun App(falar: (String) -> Unit, parar: () -> Unit) {
                     }
                 }
                 items(achados, span = { GridItemSpan(2) }) { h ->
-                    Card(onClick = { aberto = livros.firstOrNull { it.nome == h.livro } }, modifier = Modifier.fillMaxWidth()) {
+                    Card(onClick = { aberto = livros.firstOrNull { it.id == h.id } }, modifier = Modifier.fillMaxWidth()) {
                         Text("${h.livro}, página ${h.pagina}\n${h.texto.take(200)}", Modifier.padding(14.dp))
                     }
                 }
@@ -197,7 +203,7 @@ private fun Capa(l: Livro, cores: List<Color>, abrir: () -> Unit) {
     }
 }
 
-private data class Msg(val texto: String, val minha: Boolean = false, val ver: Pair<Livro, Int>? = null, val favorito: Boolean = false)
+private data class Msg(val texto: String, val minha: Boolean = false, val ver: Pair<Livro, Int>? = null, val favorito: Boolean = false, val leitura: Boolean = false)
 
 @Composable
 private fun Conversa(
@@ -216,14 +222,14 @@ private fun Conversa(
     fun favoritos(): Set<String> = prefs.getStringSet("fav", emptySet())!!.toSet()
     val foto = remember(l.id) {
         if (!l.foto) null else runCatching {
-            BitmapFactory.decodeFile(arquivoFoto(ctx, l).path, BitmapFactory.Options().apply { inSampleSize = 4 })?.asImageBitmap()
+            miniatura(arquivoFoto(ctx, l))?.asImageBitmap()
         }.getOrNull()
     }
     var texto by remember { mutableStateOf("") }
     var pensando by remember { mutableStateOf(false) }
     val msgs = remember { mutableStateListOf(Msg("Pergunte algo. Respondo com frases dos seus arquivos e mostro a página.")) }
     val lista = rememberLazyListState()
-    LaunchedEffect(msgs.size) { lista.animateScrollToItem(msgs.lastIndex) }
+    LaunchedEffect(msgs.size) { lista.animateScrollToItem(msgs.lastIndex + if (foto != null) 1 else 0) }
 
     fun enviar(pedido: String, resumo: Boolean = false) {
         if (pedido.isBlank() || pensando) return
@@ -270,7 +276,7 @@ private fun Conversa(
                         .background(if (m.minha) Color(0xFF0A84FF) else Color(0xFF262628)).padding(14.dp, 10.dp)) {
                         Text(m.texto, fontSize = if (grande) 21.sp else 16.sp, lineHeight = if (grande) 28.sp else 22.sp)
                         m.ver?.let { (livro, i) ->
-                            TextButton({ msgs.add(pagina(livro, i)) }) { Text(if (m.texto.startsWith(livro.nome)) "Próxima página →" else "📖 Ver página") }
+                            TextButton({ msgs.add(pagina(livro, i)) }) { Text(if (m.leitura) "Próxima página →" else "📖 Ver página") }
                         }
                         if (m.favorito) TextButton({
                             prefs.edit().putStringSet("fav", favoritos() - m.texto).apply(); msgs.remove(m)
@@ -336,4 +342,10 @@ private fun Conversa(
 private fun pagina(d: Livro, i: Int) = Msg(
     "${d.nome} · página ${i + 1} de ${d.paginas.size}\n\n${d.paginas[i].ifBlank { "(sem texto)" }}",
     ver = if (i + 1 < d.paginas.size) d to i + 1 else null,
+    leitura = true,
 )
+
+private fun miniatura(f: java.io.File): Bitmap? =
+    if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(f)) { d, info, _ ->
+        d.setTargetSampleSize(maxOf(1, maxOf(info.size.width, info.size.height) / 1200))
+    } else BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 })
